@@ -47,6 +47,7 @@ def main():
                 assert text.value == action.text, repr(text.value)
                 after = desk.observe(w, 0, check)
                 print("Verified Win32 Unicode input. UIA text:", repr(after.text))
+                assert after.text == action.text, "The model must see the text it just typed"
                 target = next(i for i, el in enumerate(after.controls, 1) if el.name == "Test")
                 click = Action("click", target=target)
                 desk.verify(after, click, check)

@@ -19,6 +19,8 @@ jobs:
         run: python main.py --self-test
       - name: Check window isolation, overlays and input in a temporary editor
         run: python -m tests.integration
+      - name: Complete a reviewed task in the temporary editor over loopback
+        run: python -m tests.panel_session
       - name: Unit tests, package and start the Windows executable
         env:
           ASTRA_PYTHON: python

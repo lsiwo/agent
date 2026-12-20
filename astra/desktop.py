@@ -96,9 +96,19 @@ class Desktop:
             pattern = node.GetCurrentPattern(self.dll.UIA_TextPatternId)
             if pattern:
                 doc = pattern.QueryInterface(self.dll.IUIAutomationTextPattern).DocumentRange
-                return doc.GetText(800) or ""
+                content = doc.GetText(800)
+                if content:
+                    return content[:800]
         except (OSError, ValueError):
             pass
+        # The classic Win32 EDIT provider may expose ValuePattern only.
+        if not node.CurrentIsPassword:
+            try:
+                value = node.GetCurrentPropertyValue(self.dll.UIA_ValueValuePropertyId)
+                if isinstance(value, str):
+                    return value[:800]
+            except (OSError, ValueError):
+                pass
         return ""
 
     def observe(self, w, vision, guard):
