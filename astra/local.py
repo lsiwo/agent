@@ -4,6 +4,7 @@ import json
 import re
 import socket
 import threading
+from queue import Queue
 from concurrent.futures import ThreadPoolExecutor
 
 PORTS = {1234: "LM Studio", 11434: "Ollama", 8080: "llama.cpp"}
@@ -25,25 +26,61 @@ class Client:
         self.timeout = timeout
         self.lock = threading.Lock()
         self.conn = None
+        self.pending = None
 
     def cancel(self):
+        # Windows can leave a blocking recv alive after shutdown. Wake the
+        # agent independently and retire this connection so it is never reused.
         with self.lock:
-            conn = self.conn
-            self.conn = None
-            if conn:
-                try:
-                    sock = conn.sock
-                    if sock:
-                        sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
+            conn, pending = self.conn, self.pending
+            self.conn = self.pending = None
+            if pending is not None:
+                pending.put(LocalError("Запрос отменён"))
+        if conn:
+            try:
+                sock = conn.sock
+                if sock:
+                    sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            if pending is None:
                 conn.close()
 
     def request(self, body=None):
+        answer = Queue(maxsize=1)
         with self.lock:
+            if self.pending is not None:
+                raise LocalError("Предыдущий запрос ещё не завершён")
             if not self.conn:
                 self.conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
             conn = self.conn
+            self.pending = answer
+
+        def exchange():
+            try:
+                with self.lock:
+                    if self.pending is not answer:
+                        conn.close()
+                        return
+                result = self._send(conn, body)
+            except Exception as exc:
+                result = exc
+            with self.lock:
+                if self.pending is answer:
+                    self.pending = None
+                    answer.put(result)
+                    if not isinstance(result, Exception):
+                        return  # Keep a healthy socket for the next step.
+                    self.conn = None
+            conn.close()
+
+        threading.Thread(target=exchange, name="astra-http", daemon=True).start()
+        result = answer.get()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def _send(self, conn, body):
         try:
             headers = {"Authorization": "Bearer " + self.token} if self.token else {}
             if body is None:
@@ -65,7 +102,6 @@ class Client:
                 raise ValueError()
             return data
         except (OSError, http.client.HTTPException, AttributeError) as exc:
-            self.cancel()
             raise LocalError(f"Нет ответа от 127.0.0.1:{self.port}. Проверьте сервер и тайм-аут.") from exc
         except (ValueError, RecursionError) as exc:
             raise LocalError("Сервер вернул некорректный JSON") from exc

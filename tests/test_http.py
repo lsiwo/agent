@@ -92,3 +92,27 @@ class HTTPTest(unittest.TestCase):
         self.assertIsNone(agent.waiting_frame)
         self.assertEqual(events[-1], ("end", "Остановлено"))
         self.assertEqual(pad.text, "")
+
+    def test_interrupted_transport_does_not_close_next_request(self):
+        self.server.received = threading.Event()
+        self.server.release = threading.Event()
+        self.addCleanup(self.server.release.set)
+        client = Client(self.port, "mock")
+        self.addCleanup(client.cancel)
+        errors = []
+
+        def exchange():
+            try:
+                client.complete([])
+            except LocalError as exc:
+                errors.append(str(exc))
+
+        worker = threading.Thread(target=exchange, daemon=True)
+        worker.start()
+        self.assertTrue(self.server.received.wait(3))
+        client.cancel()
+        worker.join(timeout=1)
+        self.assertEqual(errors, ["Запрос отменён"])
+        self.assertEqual(client.models(), ["mock"])
+        self.server.release.set()
+        self.assertEqual(client.models(), ["mock"])
