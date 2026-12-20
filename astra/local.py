@@ -14,9 +14,12 @@ class LocalError(Exception):
 
 
 class Client:
-    def __init__(self, port, model="", timeout=90):
+    def __init__(self, port, model="", timeout=90, token=""):
         if type(port) is not int or not 1 <= port <= 65535:
             raise LocalError("Порт должен быть числом от 1 до 65535")
+        if token and not re.fullmatch(r"[!-~]{1,2048}", token):
+            raise LocalError("Ключ должен состоять из печатных ASCII-символов без пробелов")
+        self.token = token
         self.port = port
         self.model = model.strip()
         self.timeout = timeout
@@ -42,15 +45,19 @@ class Client:
                 self.conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
             conn = self.conn
         try:
+            headers = {"Authorization": "Bearer " + self.token} if self.token else {}
             if body is None:
-                conn.request("GET", "/v1/models")
+                conn.request("GET", "/v1/models", headers=headers)
             else:
+                headers["Content-Type"] = "application/json"
                 payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-                conn.request("POST", "/v1/chat/completions", payload, {"Content-Type": "application/json"})
+                conn.request("POST", "/v1/chat/completions", payload, headers)
             res = conn.getresponse()
             raw = res.read(1_048_577)
             if len(raw) > 1_048_576:
                 raise LocalError("Слишком большой ответ API")
+            if res.status in {401, 403}:
+                raise LocalError(f"HTTP {res.status}. Нажмите «Ключ» для выбранного порта.")
             if res.status != 200:
                 raise LocalError(f"HTTP {res.status}. Проверьте модель, режим зрения и доступ к локальному API.")
             data = json.loads(raw)
@@ -85,9 +92,9 @@ class Client:
             raise LocalError("Нет текстового ответа Chat Completions. Проверьте шаблон чата.") from exc
 
 
-def discover(ports=PORTS):
+def discover(ports=PORTS, *, auth=None):
     def probe(port):
-        client = Client(port, timeout=1.6)
+        client = Client(port, timeout=1.6, token=auth[1] if auth and auth[0] == port else "")
         try:
             return port, client.models(), ""
         except LocalError as exc:

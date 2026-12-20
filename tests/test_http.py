@@ -23,11 +23,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.paths.append(self.path)
+        self.server.authorization = self.headers.get("Authorization")
         self.reply({"data": [{"id": name} for name in ("mock", "foo:cloud", "embedding")]})
 
     def do_POST(self):
         self.server.paths.append(self.path)
+        self.server.authorization = self.headers.get("Authorization")
         data = json.loads(self.rfile.read(int(self.headers['content-length'])))
+        if hasattr(self.server, "received"):
+            self.server.received.set()
+            self.server.release.wait(3)
+            return
         state = json.loads(data["messages"][-1]["content"])
         reply = DONE if state["screen"]["visible_text"] == "Привет" else TYPE
         self.reply({"choices": [{"message": {"content": reply}}]})
@@ -59,3 +65,30 @@ class HTTPTest(unittest.TestCase):
         with self.assertRaises(LocalError):
             client.models()
         self.assertEqual(self.server.paths, ["/v1/models"])
+
+    def test_scoped_bearer(self):
+        discover([self.port], auth=(self.port + 1, "dummy"))
+        self.assertIsNone(self.server.authorization)
+        discover([self.port], auth=(self.port, "dummy"))
+        self.assertEqual(self.server.authorization, "Bearer dummy")
+        with self.assertRaises(LocalError):
+            Client(self.port, token="bad\nheader")
+
+    def test_stop_aborts_inflight_http(self):
+        self.server.received = threading.Event()
+        self.server.release = threading.Event()
+        self.addCleanup(self.server.release.set)
+        pad = Notebook()
+        events = []
+        agent = Session(pad, Client(self.port, "mock"), GOAL, [PAD],
+                        lambda *event: events.append(event), mode="auto")
+        worker = threading.Thread(target=agent.run, daemon=True)
+        worker.start()
+        self.assertTrue(self.server.received.wait(3))
+        self.assertIsNotNone(agent.waiting_frame)
+        agent.stop()
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(agent.waiting_frame)
+        self.assertEqual(events[-1], ("end", "Остановлено"))
+        self.assertEqual(pad.text, "")

@@ -28,6 +28,7 @@ class Session:
         self.cv = threading.Condition()
         self.paused = self.stopped = False
         self.pending = None
+        self.waiting_frame = None
         self.generation = 0
         self.notes, self.history = [], []
         self.index = self.calls = 0
@@ -120,7 +121,11 @@ class Session:
         self.emit("status", "Читаю окно • " + window.label())
         frame = self.desktop.observe(window, self.vision, guard)
         guard()
-        a = self.decide(version, frame)
+        self.waiting_frame = frame
+        try:
+            a = self.decide(version, frame)
+        finally:
+            self.waiting_frame = None
         label = a.label(frame, self.windows)
         guard()
         if a.op == "ask":

@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import simpledialog, ttk
 from . import VERSION
 from .local import Client, PORTS, discover
 from .engine import Session
@@ -75,6 +75,7 @@ class Panel:
         self.root, self.queue = root, Queue()
         self.session = self.ticket = self.shortcuts = self.hud = self.microphone = None
         self.windows = []
+        self.auth = None
         self.endpoints = {}
         self.dictation = Dictation()
         self.sandbox = False
@@ -124,7 +125,10 @@ class Panel:
         self.root.after(35, self.poll)
 
     def sidebar(self, side):
-        label(side, "Локальная модель", INK, 17, True).pack(fill="x")
+        title = panel(side)
+        title.pack(fill="x")
+        label(title, "Локальная модель", INK, 17, True).pack(side="left")
+        button(title, "Ключ", self.set_key, bg=CARD, fg=IRIS).pack(side="right")
         label(side, textvariable=self.connection, color=MINT, size=13).pack(fill="x", pady=(3, 9))
         r = panel(side)
         r.pack(fill="x")
@@ -249,6 +253,23 @@ class Panel:
     def emit(self, kind, value):
         self.queue.put((kind, value))
 
+    def set_key(self):
+        if self.session or self.scan_busy:
+            return
+        try:
+            port = int(self.port.get())
+            Client(port)
+            token = simpledialog.askstring("Локальная авторизация",
+                f"Bearer-ключ только для 127.0.0.1:{port}\n"
+                "Хранится в памяти до выхода. Оставьте пустым для сброса.",
+                parent=self.root, show="*")
+            if token is not None:
+                Client(port, token=token)
+                self.auth = (port, token) if token else None
+                self.find(True)
+        except Exception as exc:
+            self.write(str(exc))
+
     def find(self, manual=False):
         if self.scan_busy or self.session:
             return
@@ -262,7 +283,8 @@ class Panel:
         self.connection.set("Поиск сервера…")
         self.search.config(state="disabled")
         ports = list(dict.fromkeys([port, *PORTS]))
-        threading.Thread(target=lambda: self.emit("ports", (discover(ports), manual)), daemon=True).start()
+        auth = self.auth if self.auth and self.auth[0] == port else None
+        threading.Thread(target=lambda: self.emit("ports", (discover(ports, auth=auth), manual)), daemon=True).start()
 
     def pick_port(self, *_):
         try:
@@ -337,7 +359,9 @@ class Panel:
             else:
                 if not self.model.get().strip():
                     raise ValueError("Выберите модель или укажите её ID вручную")
-                client = Client(int(self.port.get()), self.model.get())
+                port = int(self.port.get())
+                token = self.auth[1] if self.auth and self.auth[0] == port else ""
+                client = Client(port, self.model.get(), token=token)
             if self.sandbox:
                 desk, task, windows = Notebook(), GOAL, [PAD]
                 options = dict(mode="auto", delay=.1, limit=4)
@@ -418,6 +442,17 @@ class Panel:
 
     def poll(self):
         try:
+            if self.session and not self.sandbox and not self.session.paused:
+                frame = self.session.waiting_frame
+                if frame is not None:
+                    from . import win
+                    from .protocol import Changed
+                    try:
+                        moved = win.cursor() != frame.cursor or win.foreground() != frame.window.handle
+                    except Changed:
+                        moved = True
+                    if moved and self.session.waiting_frame is frame:
+                        self.session.pause("Вы сменили окно или переместили мышь. Ожидание ответа прервано.")
             for _ in range(50):
                 self.event(*self.queue.get_nowait())
         except Empty:
