@@ -2,6 +2,8 @@ name: Windows
 on: [push, workflow_dispatch]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
 jobs:
   desktop:
     runs-on: windows-latest
@@ -26,7 +28,7 @@ jobs:
           ASTRA_PYTHON: python
         shell: cmd
         run: call build.cmd
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ReAstra-Windows-x64
           path: dist/ReAstra/

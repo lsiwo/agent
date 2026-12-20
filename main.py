@@ -11,7 +11,9 @@ def main():
         result = Session(desk, Example(), GOAL, [PAD], lambda *args: None, mode="auto", delay=0).run()
         if desk.text != "Привет" or desk.observations != 2:
             raise RuntimeError(result)
-        print(result)
+        if sys.stdout:
+            sys.stdout.reconfigure(errors="replace")
+            print(result)
         return
     if sys.platform == "win32":
         from astra import win
